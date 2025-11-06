@@ -163,9 +163,11 @@
         let gameOver = false;
         let winner = null;
         
+        // WebSocket connection tracking
+        let playerId = -1; // Will be set when server assigns us a player
+        
         // WebSocket connection
         let socket;
-        let playerId = -1;
         
         // Initialize WebSocket connection
         function connectToServer() {
@@ -173,28 +175,48 @@
             const wsUrl = `${protocol}//${window.location.host}/ws`;
             
             try {
+                console.log('Attempting to connect to:', wsUrl);
                 socket = new WebSocket(wsUrl);
                 
                 socket.onopen = function(event) {
+                    console.log('WebSocket connection opened:', event);
                     document.getElementById('connection-status').className = 'connection-status connected';
                     document.getElementById('connection-status').textContent = 'Conectado al servidor';
                 };
                 
                 socket.onmessage = function(event) {
-                    const gameState = JSON.parse(event.data);
-                    updateGameState(gameState);
+                    console.log('Received message from server:', event.data);
+                    try {
+                        const data = JSON.parse(event.data);
+                        // Check if this is a special message (like player assignment)
+                        if (data.type) {
+                            if (data.type === 'playerAssigned') {
+                                console.log('Assigned to player:', data.playerId);
+                                playerId = data.playerId; // Store the assigned player ID
+                            }
+                        } else {
+                            // Regular game state update
+                            console.log('Received game state update:', data);
+                            updateGameState(data);
+                        }
+                    } catch (e) {
+                        console.error('Error parsing message:', e, 'Raw message:', event.data);
+                    }
                 };
                 
                 socket.onclose = function(event) {
+                    console.log('WebSocket connection closed:', event);
                     document.getElementById('connection-status').className = 'connection-status disconnected';
                     document.getElementById('connection-status').textContent = 'Desconectado del servidor';
-                    console.log('WebSocket connection closed:', event);
+                    
+                    // Try to reconnect after a delay
+                    setTimeout(connectToServer, 3000);
                 };
                 
                 socket.onerror = function(error) {
+                    console.error('WebSocket error:', error);
                     document.getElementById('connection-status').className = 'connection-status disconnected';
                     document.getElementById('connection-status').textContent = 'Error de conexión';
-                    console.error('WebSocket error:', error);
                 };
             } catch (e) {
                 console.error('Failed to connect to server:', e);
@@ -205,6 +227,7 @@
         
         // Update game state from server
         function updateGameState(gameState) {
+            console.log('Updating game state:', gameState);
             board = gameState.board;
             bombs = gameState.bombs || [];
             explosions = gameState.explosions || [];
@@ -217,6 +240,7 @@
                 const localPlayer = players.find(p => p.id === serverPlayer.id);
                 
                 if (localPlayer) {
+                    console.log(`Updating player ${serverPlayer.id}: x=${serverPlayer.x}, y=${serverPlayer.y}, lives=${serverPlayer.lives}, active=${serverPlayer.x >= 0 && serverPlayer.y >= 0}`);
                     localPlayer.x = serverPlayer.x;
                     localPlayer.y = serverPlayer.y;
                     localPlayer.lives = serverPlayer.lives;
@@ -231,6 +255,7 @@
             
             // Show game over screen if needed
             if (gameOver) {
+                console.log('Game over detected');
                 showGameOver();
             } else {
                 document.getElementById('game-over').style.display = 'none';
@@ -247,7 +272,10 @@
                     action: action,
                     direction: direction
                 };
+                console.log('Sending input to server:', inputMsg);
                 socket.send(JSON.stringify(inputMsg));
+            } else {
+                console.warn('Cannot send input - WebSocket not ready. State:', socket ? socket.readyState : 'no socket');
             }
         }
         
@@ -369,8 +397,8 @@
             
             // Draw players
             players.forEach(player => {
-                // Only draw if player is active (has valid position)
-                if (player.x < 0 || player.y < 0) return;
+                // Only draw if player is active (has valid position AND has lives)
+                if (player.x < 0 || player.y < 0 || player.lives <= 0) return;
                 
                 // Player body
                 let playerEl = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
@@ -381,32 +409,30 @@
                 playerEl.setAttribute('stroke', '#fff');
                 playerEl.setAttribute('stroke-width', '0.05');
                 
-                // Only add eyes and mouth if player is alive
-                if (player.lives > 0) {
-                    // Eyes
-                    let eye1 = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
-                    eye1.setAttribute('cx', player.x + 0.35);
-                    eye1.setAttribute('cy', player.y + 0.4);
-                    eye1.setAttribute('r', 0.08);
-                    eye1.setAttribute('fill', '#000');
-                    
-                    let eye2 = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
-                    eye2.setAttribute('cx', player.x + 0.65);
-                    eye2.setAttribute('cy', player.y + 0.4);
-                    eye2.setAttribute('r', 0.08);
-                    eye2.setAttribute('fill', '#000');
-                    
-                    // Mouth
-                    let mouth = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-                    mouth.setAttribute('d', `M${player.x + 0.35},${player.y + 0.65} Q${player.x + 0.5},${player.y + 0.7} ${player.x + 0.65},${player.y + 0.65}`);
-                    mouth.setAttribute('fill', 'none');
-                    mouth.setAttribute('stroke', '#000');
-                    mouth.setAttribute('stroke-width', '0.03');
-                    
-                    svg.appendChild(eye1);
-                    svg.appendChild(eye2);
-                    svg.appendChild(mouth);
-                }
+                // Add eyes and mouth for players that are alive
+                // Eyes
+                let eye1 = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+                eye1.setAttribute('cx', player.x + 0.35);
+                eye1.setAttribute('cy', player.y + 0.4);
+                eye1.setAttribute('r', 0.08);
+                eye1.setAttribute('fill', '#000');
+                
+                let eye2 = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+                eye2.setAttribute('cx', player.x + 0.65);
+                eye2.setAttribute('cy', player.y + 0.4);
+                eye2.setAttribute('r', 0.08);
+                eye2.setAttribute('fill', '#000');
+                
+                // Mouth
+                let mouth = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+                mouth.setAttribute('d', `M${player.x + 0.35},${player.y + 0.65} Q${player.x + 0.5},${player.y + 0.7} ${player.x + 0.65},${player.y + 0.65}`);
+                mouth.setAttribute('fill', 'none');
+                mouth.setAttribute('stroke', '#000');
+                mouth.setAttribute('stroke-width', '0.03');
+                
+                svg.appendChild(eye1);
+                svg.appendChild(eye2);
+                svg.appendChild(mouth);
                 
                 svg.appendChild(playerEl);
             });
@@ -452,11 +478,11 @@
             winner = null;
         }
         
-        // Handle keyboard input - each client uses the same controls (AWSD + space)
+        // Handle keyboard input - each client controls their assigned player
         document.addEventListener('keydown', (e) => {
             if (gameOver) return;
             
-            // All clients use AWSD and space controls
+            // All clients use AWSD and space controls but only send commands if they have an assigned player
             if (e.key.toLowerCase() === 'w') {
                 sendInput('move', 'up');
             } else if (e.key.toLowerCase() === 's') {
@@ -468,6 +494,8 @@
             } else if (e.key === ' ' || e.key === 'Spacebar') {
                 sendInput('placeBomb');
             }
+            
+            e.preventDefault(); // Prevent default behavior like scrolling
         });
         
         // Initialize the game

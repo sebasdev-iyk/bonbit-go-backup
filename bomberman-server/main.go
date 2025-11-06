@@ -157,26 +157,54 @@ func (g *Game) Run() {
 			g.ClientMutex.Lock()
 			g.Clients[client] = true
 			// Assign a player if available
-			if g.NextPlayerID < 4 {
-				for i := range g.GameState.Players {
-					if !g.GameState.Players[i].Active { // Not active yet
-						g.GameState.Players[i].X = getSpawnX(i)
-						g.GameState.Players[i].Y = getSpawnY(i)
-						g.GameState.Players[i].Active = true
-						client.Player = &g.GameState.Players[i]
-						client.ID = i
-						g.NextPlayerID++
-						break
+			assignedPlayer := false
+			for i := range g.GameState.Players {
+				if !g.GameState.Players[i].Active { // Not active yet
+					g.GameState.Players[i].X = getSpawnX(i)
+					g.GameState.Players[i].Y = getSpawnY(i)
+					g.GameState.Players[i].Lives = 3  // Reset lives to 3 when player joins
+					g.GameState.Players[i].Active = true
+					client.Player = &g.GameState.Players[i]
+					client.ID = i
+					assignedPlayer = true
+					if i >= g.NextPlayerID {
+						g.NextPlayerID = i + 1
 					}
+					break
 				}
 			}
 			g.ClientMutex.Unlock()
 			
-			// Send initial game state to new client
-			g.GameMutex.RLock()
-			initialState, _ := json.Marshal(g.GameState)
-			client.Send <- initialState
-			g.GameMutex.RUnlock()
+			if assignedPlayer {
+				// Send updated game state to all clients to reflect the new player
+				g.GameMutex.RLock()
+				updatedState, _ := json.Marshal(g.GameState)
+				g.ClientMutex.RLock()
+				for c := range g.Clients {
+					select {
+					case c.Send <- updatedState:
+					default:
+						close(c.Send)
+						delete(g.Clients, c)
+					}
+				}
+				g.ClientMutex.RUnlock()
+				g.GameMutex.RUnlock()
+				
+				// Also send a personalized message to the new client confirming their assignment
+				confirmationMsg := fmt.Sprintf(`{"type":"playerAssigned","playerId":%d}`, client.ID)
+				select {
+				case client.Send <- []byte(confirmationMsg):
+				default:
+					// Client might be disconnected, ignore
+				}
+			} else {
+				// No more players available, send current state anyway
+				g.GameMutex.RLock()
+				currentState, _ := json.Marshal(g.GameState)
+				client.Send <- currentState
+				g.GameMutex.RUnlock()
+			}
 			
 		case client := <-g.Unregister:
 			g.ClientMutex.Lock()
@@ -189,9 +217,25 @@ func (g *Game) Run() {
 					client.Player.X = -1
 					client.Player.Y = -1
 					client.Player.Active = false
+					client.Player.Lives = 0  // Set lives to 0 to ensure proper removal from display
 				}
 			}
 			g.ClientMutex.Unlock()
+			
+			// Broadcast updated game state to all remaining clients
+			g.GameMutex.RLock()
+			updatedState, _ := json.Marshal(g.GameState)
+			g.ClientMutex.RLock()
+			for remainingClient := range g.Clients {
+				select {
+				case remainingClient.Send <- updatedState:
+				default:
+					close(remainingClient.Send)
+					delete(g.Clients, remainingClient)
+				}
+			}
+			g.ClientMutex.RUnlock()
+			g.GameMutex.RUnlock()
 			
 		case message := <-g.Broadcast:
 			g.ClientMutex.RLock()
@@ -320,6 +364,7 @@ func (g *Game) playerHit(playerIndex int) {
 	if player.Lives <= 0 {
 		player.X = -1 // Mark as inactive
 		player.Y = -1
+		player.Active = false // Ensure player is marked as inactive
 		
 		// Check game over
 		activePlayers := 0
