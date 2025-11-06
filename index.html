@@ -1,0 +1,563 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Bomberman</title>
+    <style>
+        body {
+            margin: 0;
+            padding: 20px;
+            background: #1a1a1a;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            font-family: Arial, sans-serif;
+            color: white;
+        }
+        .game-container {
+            position: relative;
+            margin: 20px auto;
+        }
+        #game-board {
+            border: 3px solid #444;
+            background: #0a0a0a;
+        }
+        .controls {
+            margin: 15px 0;
+            text-align: center;
+            background: #2a2a2a;
+            padding: 10px;
+            border-radius: 8px;
+            max-width: 600px;
+            width: 100%;
+        }
+        .player-stats {
+            display: flex;
+            justify-content: space-around;
+            margin: 15px 0;
+            width: 100%;
+        }
+        .player-1, .player-2 {
+            padding: 10px;
+            border-radius: 5px;
+            font-weight: bold;
+        }
+        .player-1 {
+            background: #ff4444;
+            color: white;
+        }
+        .player-2 {
+            background: #4488ff;
+            color: white;
+        }
+        h1 {
+            color: #ffcc00;
+            text-shadow: 2px 2px 4px rgba(0,0,0,0.5);
+        }
+        .game-over {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            background: rgba(0,0,0,0.8);
+            color: white;
+            padding: 20px;
+            border-radius: 10px;
+            text-align: center;
+            display: none;
+            z-index: 100;
+        }
+        .game-over h2 {
+            color: #ffcc00;
+            font-size: 2.5em;
+        }
+        .restart-btn {
+            background: #ffcc00;
+            color: #000;
+            border: none;
+            padding: 10px 20px;
+            border-radius: 5px;
+            font-size: 1.2em;
+            cursor: pointer;
+            margin-top: 15px;
+            font-weight: bold;
+        }
+        .restart-btn:hover {
+            background: #ffdd44;
+        }
+    </style>
+</head>
+<body>
+    <h1>🔥 BOMBERMAN 🔥</h1>
+    
+    <div class="player-stats">
+        <div class="player-1">Jugador 1: ❤️❤️❤️</div>
+        <div class="player-2">Jugador 2: ❤️❤️❤️</div>
+    </div>
+    
+    <div class="game-container">
+        <svg id="game-board" width="600" height="600" viewBox="0 0 15 15"></svg>
+        <div class="game-over" id="game-over">
+            <h2 id="winner-text">GAME OVER</h2>
+            <button class="restart-btn" onclick="restartGame()">JUGAR DE NUEVO</button>
+        </div>
+    </div>
+    
+    <div class="controls">
+        <p><strong>Jugador 1:</strong> AWSD para moverse, ESPACIO para bomba</p>
+        <p><strong>Jugador 2:</strong> Flechas para moverse, M para bomba</p>
+    </div>
+
+    <script>
+        // Configuración del juego
+        const CELL_SIZE = 1;
+        const BOARD_SIZE = 15;
+        const WALL_INDESTUCTIBLE = 1;
+        const WALL_DESTRUCTIBLE = 2;
+        const BOMB = 3;
+        const EXPLOSION = 4;
+        
+        // Variables del juego
+        let board = Array(BOARD_SIZE).fill().map(() => Array(BOARD_SIZE).fill(0));
+        let players = [
+            { x: 1, y: 1, lives: 3, color: '#ff4444', keyMove: { up: 'w', down: 's', left: 'a', right: 'd' }, bombKey: ' ' },
+            { x: 13, y: 13, lives: 3, color: '#4488ff', keyMove: { up: 'ArrowUp', down: 'ArrowDown', left: 'ArrowLeft', right: 'ArrowRight' }, bombKey: 'm' }
+        ];
+        let bombs = [];
+        let explosions = [];
+        let gameOver = false;
+        let winner = null;
+        
+        // Inicializar el tablero
+        function initBoard() {
+            // Paredes indestructibles en el perímetro
+            for (let i = 0; i < BOARD_SIZE; i++) {
+                board[0][i] = WALL_INDESTUCTIBLE;
+                board[BOARD_SIZE-1][i] = WALL_INDESTUCTIBLE;
+                board[i][0] = WALL_INDESTUCTIBLE;
+                board[i][BOARD_SIZE-1] = WALL_INDESTUCTIBLE;
+            }
+            
+            // Paredes indestructibles internas (patrón de tablero)
+            for (let i = 0; i < BOARD_SIZE; i += 2) {
+                for (let j = 0; j < BOARD_SIZE; j += 2) {
+                    if (i === 0 || i === BOARD_SIZE-1 || j === 0 || j === BOARD_SIZE-1) continue;
+                    board[i][j] = WALL_INDESTUCTIBLE;
+                }
+            }
+            
+            // Bloques destructibles (distribuidos aleatoriamente)
+            for (let i = 1; i < BOARD_SIZE-1; i++) {
+                for (let j = 1; j < BOARD_SIZE-1; j++) {
+                    if (board[i][j] === 0 && Math.random() < 0.4) {
+                        // No poner bloques cerca de los jugadores iniciales
+                        if ((i < 3 && j < 3) || (i > BOARD_SIZE-4 && j > BOARD_SIZE-4)) continue;
+                        board[i][j] = WALL_DESTRUCTIBLE;
+                    }
+                }
+            }
+        }
+        
+        // Dibujar el tablero SVG
+        function drawBoard() {
+            const svg = document.getElementById('game-board');
+            svg.innerHTML = '';
+            
+            // Dibujar celdas del tablero
+            for (let i = 0; i < BOARD_SIZE; i++) {
+                for (let j = 0; j < BOARD_SIZE; j++) {
+                    let cell = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
+                    cell.setAttribute('x', j);
+                    cell.setAttribute('y', i);
+                    cell.setAttribute('width', CELL_SIZE);
+                    cell.setAttribute('height', CELL_SIZE);
+                    cell.setAttribute('fill', '#222');
+                    cell.setAttribute('stroke', '#333');
+                    cell.setAttribute('stroke-width', '0.02');
+                    svg.appendChild(cell);
+                }
+            }
+            
+            // Dibujar paredes indestructibles
+            for (let i = 0; i < BOARD_SIZE; i++) {
+                for (let j = 0; j < BOARD_SIZE; j++) {
+                    if (board[i][j] === WALL_INDESTUCTIBLE) {
+                        let wall = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
+                        wall.setAttribute('x', j);
+                        wall.setAttribute('y', i);
+                        wall.setAttribute('width', CELL_SIZE);
+                        wall.setAttribute('height', CELL_SIZE);
+                        wall.setAttribute('fill', '#555');
+                        wall.setAttribute('stroke', '#777');
+                        wall.setAttribute('stroke-width', '0.05');
+                        
+                        // Decoración de la pared
+                        let decor = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+                        decor.setAttribute('cx', j + 0.5);
+                        decor.setAttribute('cy', i + 0.5);
+                        decor.setAttribute('r', 0.3);
+                        decor.setAttribute('fill', '#777');
+                        
+                        svg.appendChild(wall);
+                        svg.appendChild(decor);
+                    }
+                }
+            }
+            
+            // Dibujar bloques destructibles
+            for (let i = 0; i < BOARD_SIZE; i++) {
+                for (let j = 0; j < BOARD_SIZE; j++) {
+                    if (board[i][j] === WALL_DESTRUCTIBLE) {
+                        let block = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
+                        block.setAttribute('x', j);
+                        block.setAttribute('y', i);
+                        block.setAttribute('width', CELL_SIZE);
+                        block.setAttribute('height', CELL_SIZE);
+                        block.setAttribute('fill', '#8a5');
+                        block.setAttribute('stroke', '#684');
+                        block.setAttribute('stroke-width', '0.05');
+                        
+                        // Textura del bloque
+                        let texture = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+                        texture.setAttribute('d', `M${j},${i} L${j+1},${i+1} M${j+1},${i} L${j},${i+1}`);
+                        texture.setAttribute('stroke', '#684');
+                        texture.setAttribute('stroke-width', '0.05');
+                        
+                        svg.appendChild(block);
+                        svg.appendChild(texture);
+                    }
+                }
+            }
+            
+            // Dibujar explosiones
+            if (explosions && Array.isArray(explosions)) {
+                explosions.forEach(explosion => {
+                    let explosionEl = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+                    explosionEl.setAttribute('cx', explosion.x + 0.5);
+                    explosionEl.setAttribute('cy', explosion.y + 0.5);
+                    explosionEl.setAttribute('r', 0.4);
+                    explosionEl.setAttribute('fill', 'rgba(255, 100, 0, 0.8)');
+                    explosionEl.setAttribute('stroke', '#ff3300');
+                    explosionEl.setAttribute('stroke-width', '0.05');
+                    svg.appendChild(explosionEl);
+                });
+            }
+            
+            // Dibujar bombas
+            if (bombs && Array.isArray(bombs)) {
+                bombs.forEach(bomb => {
+                    let bombEl = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+                    bombEl.setAttribute('cx', bomb.x + 0.5);
+                    bombEl.setAttribute('cy', bomb.y + 0.5);
+                    bombEl.setAttribute('r', 0.35);
+                    bombEl.setAttribute('fill', '#222');
+                    bombEl.setAttribute('stroke', '#000');
+                    bombEl.setAttribute('stroke-width', '0.05');
+                    
+                    let fuse = document.createElementNS('http://www.w3.org/2000/svg', 'line');
+                    fuse.setAttribute('x1', bomb.x + 0.5);
+                    fuse.setAttribute('y1', bomb.y + 0.15);
+                    fuse.setAttribute('x2', bomb.x + 0.5);
+                    fuse.setAttribute('y2', bomb.y - 0.1);
+                    fuse.setAttribute('stroke', '#ff3300');
+                    fuse.setAttribute('stroke-width', '0.05');
+                    
+                    let spark = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+                    spark.setAttribute('cx', bomb.x + 0.5);
+                    spark.setAttribute('cy', bomb.y - 0.12);
+                    spark.setAttribute('r', '0.05');
+                    spark.setAttribute('fill', '#ffcc00');
+                    
+                    svg.appendChild(bombEl);
+                    svg.appendChild(fuse);
+                    svg.appendChild(spark);
+                });
+            }
+            
+            // Dibujar jugadores
+            players.forEach((player, index) => {
+                if (player.lives <= 0) return;
+                
+                // Cuerpo del jugador
+                let playerEl = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+                playerEl.setAttribute('cx', player.x + 0.5);
+                playerEl.setAttribute('cy', player.y + 0.5);
+                playerEl.setAttribute('r', 0.4);
+                playerEl.setAttribute('fill', player.color);
+                playerEl.setAttribute('stroke', '#fff');
+                playerEl.setAttribute('stroke-width', '0.05');
+                
+                // Ojos del jugador
+                let eye1 = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+                eye1.setAttribute('cx', player.x + 0.35);
+                eye1.setAttribute('cy', player.y + 0.4);
+                eye1.setAttribute('r', 0.08);
+                eye1.setAttribute('fill', '#000');
+                
+                let eye2 = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+                eye2.setAttribute('cx', player.x + 0.65);
+                eye2.setAttribute('cy', player.y + 0.4);
+                eye2.setAttribute('r', 0.08);
+                eye2.setAttribute('fill', '#000');
+                
+                // Boca
+                let mouth = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+                mouth.setAttribute('d', `M${player.x + 0.35},${player.y + 0.65} Q${player.x + 0.5},${player.y + 0.7} ${player.x + 0.65},${player.y + 0.65}`);
+                mouth.setAttribute('fill', 'none');
+                mouth.setAttribute('stroke', '#000');
+                mouth.setAttribute('stroke-width', '0.03');
+                
+                svg.appendChild(playerEl);
+                svg.appendChild(eye1);
+                svg.appendChild(eye2);
+                svg.appendChild(mouth);
+            });
+        }
+        
+        // Mover jugador
+        function movePlayer(playerIndex, direction) {
+            const player = players[playerIndex];
+            if (player.lives <= 0) return;
+            
+            let newX = player.x;
+            let newY = player.y;
+            
+            switch(direction) {
+                case 'up': newY--; break;
+                case 'down': newY++; break;
+                case 'left': newX--; break;
+                case 'right': newX++; break;
+            }
+            
+            // Verificar si el movimiento es válido
+            if (newX < 0 || newX >= BOARD_SIZE || newY < 0 || newY >= BOARD_SIZE) return;
+            if (board[newY][newX] === WALL_INDESTUCTIBLE || board[newY][newX] === WALL_DESTRUCTIBLE) return;
+            
+            // Verificar si hay otra bomba en la posición
+            if (bombs.some(bomb => bomb.x === newX && bomb.y === newY)) return;
+            
+            // Verificar si hay otro jugador en la posición (no se pueden superponer)
+            if (players.some((p, i) => i !== playerIndex && p.x === newX && p.y === newY && p.lives > 0)) return;
+            
+            // Verificar si hay explosión en la posición
+            if (explosions.some(exp => exp.x === newX && exp.y === newY)) {
+                playerHit(playerIndex);
+                return;
+            }
+            
+            player.x = newX;
+            player.y = newY;
+        }
+        
+        // Colocar bomba
+        function placeBomb(playerIndex) {
+            const player = players[playerIndex];
+            if (player.lives <= 0) return;
+            
+            // Verificar si ya hay una bomba en esta posición
+            if (bombs.some(bomb => bomb.x === player.x && bomb.y === player.y)) return;
+            
+            // Crear nueva bomba
+            bombs.push({
+                x: player.x,
+                y: player.y,
+                timer: 100, // 100 frames = ~1.6 segundos
+                playerIndex: playerIndex,
+                explosionRadius: 2
+            });
+        }
+        
+        // Actualizar bombas
+        function updateBombs() {
+            for (let i = bombs.length - 1; i >= 0; i--) {
+                bombs[i].timer--;
+                
+                if (bombs[i].timer <= 0) {
+                    // La bomba explota
+                    const bomb = bombs[i];
+                    createExplosion(bomb.x, bomb.y, bomb.explosionRadius, bomb.playerIndex);
+                    bombs.splice(i, 1);
+                }
+            }
+        }
+        
+        // Crear explosión
+        function createExplosion(x, y, radius, playerIndex) {
+            // Centro de la explosión
+            explosions.push({ x, y, timer: 30, playerIndex });
+            
+            // Direcciones: arriba, abajo, izquierda, derecha
+            const directions = [
+                { dx: 0, dy: -1 }, // arriba
+                { dx: 0, dy: 1 },  // abajo
+                { dx: -1, dy: 0 }, // izquierda
+                { dx: 1, dy: 0 }   // derecha
+            ];
+            
+            directions.forEach(dir => {
+                for (let r = 1; r <= radius; r++) {
+                    const newX = x + dir.dx * r;
+                    const newY = y + dir.dy * r;
+                    
+                    // Verificar límites del tablero
+                    if (newX < 0 || newX >= BOARD_SIZE || newY < 0 || newY >= BOARD_SIZE) break;
+                    
+                    // Verificar si hay pared indestructible
+                    if (board[newY][newX] === WALL_INDESTUCTIBLE) break;
+                    
+                    // Añadir explosión
+                    explosions.push({ x: newX, y: newY, timer: 30, playerIndex });
+                    
+                    // Si hay bloque destructible, destruirlo
+                    if (board[newY][newX] === WALL_DESTRUCTIBLE) {
+                        board[newY][newX] = 0;
+                        break;
+                    }
+                }
+            });
+        }
+        
+        // Actualizar explosiones
+        function updateExplosions() {
+            for (let i = explosions.length - 1; i >= 0; i--) {
+                explosions[i].timer--;
+                
+                // Verificar si los jugadores están en la explosión
+                players.forEach((player, playerIndex) => {
+                    if (player.lives > 0 && 
+                        player.x === explosions[i].x && 
+                        player.y === explosions[i].y) {
+                        playerHit(playerIndex);
+                    }
+                });
+                
+                if (explosions[i].timer <= 0) {
+                    explosions.splice(i, 1);
+                }
+            }
+        }
+        
+        // Jugador golpeado por explosión
+        function playerHit(playerIndex) {
+            const player = players[playerIndex];
+            player.lives--;
+            
+            // Actualizar el marcador
+            updateStats();
+            
+            // Verificar si el jugador murió
+            if (player.lives <= 0) {
+                checkGameOver();
+            } else {
+                // Reaparecer en posición inicial segura
+                if (playerIndex === 0) {
+                    player.x = 1;
+                    player.y = 1;
+                } else {
+                    player.x = 13;
+                    player.y = 13;
+                }
+            }
+        }
+        
+        // Verificar si el juego terminó
+        function checkGameOver() {
+            const alivePlayers = players.filter(p => p.lives > 0);
+            if (alivePlayers.length <= 1) {
+                gameOver = true;
+                
+                if (alivePlayers.length === 1) {
+                    winner = alivePlayers[0].color === '#ff4444' ? 'JUGADOR 1' : 'JUGADOR 2';
+                } else {
+                    winner = 'EMPATE';
+                }
+                
+                showGameOver();
+            }
+        }
+        
+        // Mostrar pantalla de game over
+        function showGameOver() {
+            const gameOverEl = document.getElementById('game-over');
+            const winnerTextEl = document.getElementById('winner-text');
+            
+            if (winner === 'EMPATE') {
+                winnerTextEl.textContent = '¡EMPATE!';
+            } else {
+                winnerTextEl.innerHTML = `¡${winner} GANA!`;
+            }
+            
+            gameOverEl.style.display = 'block';
+        }
+        
+        // Actualizar estadísticas
+        function updateStats() {
+            document.querySelector('.player-1').innerHTML = `Jugador 1: ${'❤️'.repeat(players[0].lives)}`;
+            document.querySelector('.player-2').innerHTML = `Jugador 2: ${'❤️'.repeat(players[1].lives)}`;
+        }
+        
+        // Reiniciar el juego
+        function restartGame() {
+            // Reiniciar variables
+            board = Array(BOARD_SIZE).fill().map(() => Array(BOARD_SIZE).fill(0));
+            players = [
+                { x: 1, y: 1, lives: 3, color: '#ff4444', keyMove: { up: 'w', down: 's', left: 'a', right: 'd' }, bombKey: ' ' },
+                { x: 13, y: 13, lives: 3, color: '#4488ff', keyMove: { up: 'ArrowUp', down: 'ArrowDown', left: 'ArrowLeft', right: 'ArrowRight' }, bombKey: 'm' }
+            ];
+            bombs = [];
+            explosions = [];
+            gameOver = false;
+            winner = null;
+            
+            // Reiniciar el tablero
+            initBoard();
+            
+            // Ocultar pantalla de game over
+            document.getElementById('game-over').style.display = 'none';
+            
+            // Actualizar estadísticas
+            updateStats();
+        }
+        
+        // Bucle principal del juego
+        function gameLoop() {
+            if (!gameOver) {
+                updateBombs();
+                updateExplosions();
+                drawBoard();
+            }
+            requestAnimationFrame(gameLoop);
+        }
+        
+        // Manejar teclas
+        document.addEventListener('keydown', (e) => {
+            if (gameOver) return;
+            
+            // Jugador 1
+            if (e.key.toLowerCase() === players[0].keyMove.up) movePlayer(0, 'up');
+            if (e.key.toLowerCase() === players[0].keyMove.down) movePlayer(0, 'down');
+            if (e.key.toLowerCase() === players[0].keyMove.left) movePlayer(0, 'left');
+            if (e.key.toLowerCase() === players[0].keyMove.right) movePlayer(0, 'right');
+            if (e.key === players[0].bombKey) placeBomb(0);
+            
+            // Jugador 2
+            if (e.key === players[1].keyMove.up) movePlayer(1, 'up');
+            if (e.key === players[1].keyMove.down) movePlayer(1, 'down');
+            if (e.key === players[1].keyMove.left) movePlayer(1, 'left');
+            if (e.key === players[1].keyMove.right) movePlayer(1, 'right');
+            if (e.key === players[1].bombKey) placeBomb(1);
+        });
+        
+        // Inicializar el juego
+        function initGame() {
+            initBoard();
+            updateStats();
+            gameLoop();
+        }
+        
+        // Iniciar el juego cuando la página cargue
+        window.onload = initGame;
+    </script>
+</body>
+</html>

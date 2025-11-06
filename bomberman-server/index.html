@@ -1,0 +1,483 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Bomberman Multiplayer</title>
+    <style>
+        body {
+            margin: 0;
+            padding: 20px;
+            background: #1a1a1a;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            font-family: Arial, sans-serif;
+            color: white;
+        }
+        .game-container {
+            position: relative;
+            margin: 20px auto;
+        }
+        #game-board {
+            border: 3px solid #444;
+            background: #0a0a0a;
+        }
+        .controls {
+            margin: 15px 0;
+            text-align: center;
+            background: #2a2a2a;
+            padding: 10px;
+            border-radius: 8px;
+            max-width: 600px;
+            width: 100%;
+        }
+        .player-stats {
+            display: flex;
+            justify-content: space-around;
+            margin: 15px 0;
+            width: 100%;
+            flex-wrap: wrap;
+        }
+        .player-stats > div {
+            padding: 10px;
+            border-radius: 5px;
+            font-weight: bold;
+            margin: 5px;
+            min-width: 120px;
+            text-align: center;
+        }
+        .player-1 {
+            background: #ff4444;
+            color: white;
+        }
+        .player-2 {
+            background: #4488ff;
+            color: white;
+        }
+        .player-3 {
+            background: #44ff88;
+            color: black;
+        }
+        .player-4 {
+            background: #ff44ff;
+            color: white;
+        }
+        h1 {
+            color: #ffcc00;
+            text-shadow: 2px 2px 4px rgba(0,0,0,0.5);
+        }
+        .game-over {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            background: rgba(0,0,0,0.8);
+            color: white;
+            padding: 20px;
+            border-radius: 10px;
+            text-align: center;
+            display: none;
+            z-index: 100;
+        }
+        .game-over h2 {
+            color: #ffcc00;
+            font-size: 2.5em;
+        }
+        .restart-btn {
+            background: #ffcc00;
+            color: #000;
+            border: none;
+            padding: 10px 20px;
+            border-radius: 5px;
+            font-size: 1.2em;
+            cursor: pointer;
+            margin-top: 15px;
+            font-weight: bold;
+        }
+        .restart-btn:hover {
+            background: #ffdd44;
+        }
+        .connection-status {
+            margin: 10px 0;
+            padding: 10px;
+            border-radius: 5px;
+            font-weight: bold;
+        }
+        .connected {
+            background: #4CAF50;
+        }
+        .disconnected {
+            background: #f44336;
+        }
+        .waiting {
+            background: #ff9800;
+        }
+    </style>
+</head>
+<body>
+    <h1>🔥 BOMBERMAN MULTIPLAYER 🔥</h1>
+    
+    <div id="connection-status" class="connection-status disconnected">Desconectado del servidor</div>
+    
+    <div class="player-stats">
+        <div class="player-1" id="player-1">Jugador 1: ❤️❤️❤️</div>
+        <div class="player-2" id="player-2">Jugador 2: ❤️❤️❤️</div>
+        <div class="player-3" id="player-3">Jugador 3: ❤️❤️❤️</div>
+        <div class="player-4" id="player-4">Jugador 4: ❤️❤️❤️</div>
+    </div>
+    
+    <div class="game-container">
+        <svg id="game-board" width="600" height="600" viewBox="0 0 15 15"></svg>
+        <div class="game-over" id="game-over">
+            <h2 id="winner-text">GAME OVER</h2>
+            <button class="restart-btn" onclick="restartGame()">JUGAR DE NUEVO</button>
+        </div>
+    </div>
+    
+    <div class="controls">
+        <p><strong>Todos los jugadores:</strong> AWSD para moverse, ESPACIO para bomba</p>
+        <p>Cada jugador que se conecte usará los mismos controles</p>
+        <p>Comparte este link con tus amigos para jugar juntos!</p>
+    </div>
+
+    <script>
+        // Game constants
+        const CELL_SIZE = 1;
+        const BOARD_SIZE = 15;
+        const WALL_INDESTUCTIBLE = 1;
+        const WALL_DESTRUCTIBLE = 2;
+        const BOMB = 3;
+        const EXPLOSION = 4;
+        
+        // Game state
+        let board = Array(BOARD_SIZE).fill().map(() => Array(BOARD_SIZE).fill(0));
+        let players = [
+            { id: 0, x: -1, y: -1, lives: 3, color: '#ff4444', active: false },
+            { id: 1, x: -1, y: -1, lives: 3, color: '#4488ff', active: false },
+            { id: 2, x: -1, y: -1, lives: 3, color: '#44ff88', active: false },
+            { id: 3, x: -1, y: -1, lives: 3, color: '#ff44ff', active: false }
+        ];
+        let bombs = [];
+        let explosions = [];
+        let gameOver = false;
+        let winner = null;
+        
+        // WebSocket connection
+        let socket;
+        let playerId = -1;
+        
+        // Initialize WebSocket connection
+        function connectToServer() {
+            const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+            const wsUrl = `${protocol}//${window.location.host}/ws`;
+            
+            try {
+                socket = new WebSocket(wsUrl);
+                
+                socket.onopen = function(event) {
+                    document.getElementById('connection-status').className = 'connection-status connected';
+                    document.getElementById('connection-status').textContent = 'Conectado al servidor';
+                };
+                
+                socket.onmessage = function(event) {
+                    const gameState = JSON.parse(event.data);
+                    updateGameState(gameState);
+                };
+                
+                socket.onclose = function(event) {
+                    document.getElementById('connection-status').className = 'connection-status disconnected';
+                    document.getElementById('connection-status').textContent = 'Desconectado del servidor';
+                    console.log('WebSocket connection closed:', event);
+                };
+                
+                socket.onerror = function(error) {
+                    document.getElementById('connection-status').className = 'connection-status disconnected';
+                    document.getElementById('connection-status').textContent = 'Error de conexión';
+                    console.error('WebSocket error:', error);
+                };
+            } catch (e) {
+                console.error('Failed to connect to server:', e);
+                document.getElementById('connection-status').className = 'connection-status disconnected';
+                document.getElementById('connection-status').textContent = 'Error al conectar con el servidor';
+            }
+        }
+        
+        // Update game state from server
+        function updateGameState(gameState) {
+            board = gameState.board;
+            bombs = gameState.bombs || [];
+            explosions = gameState.explosions || [];
+            gameOver = gameState.gameOver;
+            winner = gameState.winner;
+            
+            // Update players
+            for (let i = 0; i < gameState.players.length; i++) {
+                const serverPlayer = gameState.players[i];
+                const localPlayer = players.find(p => p.id === serverPlayer.id);
+                
+                if (localPlayer) {
+                    localPlayer.x = serverPlayer.x;
+                    localPlayer.y = serverPlayer.y;
+                    localPlayer.lives = serverPlayer.lives;
+                    
+                    // Mark as active if player has valid position
+                    localPlayer.active = serverPlayer.x >= 0 && serverPlayer.y >= 0;
+                }
+            }
+            
+            // Update stats display
+            updateStats();
+            
+            // Show game over screen if needed
+            if (gameOver) {
+                showGameOver();
+            } else {
+                document.getElementById('game-over').style.display = 'none';
+            }
+            
+            // Redraw the board
+            drawBoard();
+        }
+        
+        // Send input to server
+        function sendInput(action, direction = null) {
+            if (socket && socket.readyState === WebSocket.OPEN) {
+                const inputMsg = {
+                    action: action,
+                    direction: direction
+                };
+                socket.send(JSON.stringify(inputMsg));
+            }
+        }
+        
+        // Draw the game board
+        function drawBoard() {
+            const svg = document.getElementById('game-board');
+            svg.innerHTML = '';
+            
+            // Draw grid background
+            for (let i = 0; i < BOARD_SIZE; i++) {
+                for (let j = 0; j < BOARD_SIZE; j++) {
+                    let cell = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
+                    cell.setAttribute('x', j);
+                    cell.setAttribute('y', i);
+                    cell.setAttribute('width', CELL_SIZE);
+                    cell.setAttribute('height', CELL_SIZE);
+                    cell.setAttribute('fill', '#222');
+                    cell.setAttribute('stroke', '#333');
+                    cell.setAttribute('stroke-width', '0.02');
+                    svg.appendChild(cell);
+                }
+            }
+            
+            // Draw indestructible walls
+            for (let i = 0; i < BOARD_SIZE; i++) {
+                for (let j = 0; j < BOARD_SIZE; j++) {
+                    if (board[i][j] === WALL_INDESTUCTIBLE) {
+                        let wall = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
+                        wall.setAttribute('x', j);
+                        wall.setAttribute('y', i);
+                        wall.setAttribute('width', CELL_SIZE);
+                        wall.setAttribute('height', CELL_SIZE);
+                        wall.setAttribute('fill', '#555');
+                        wall.setAttribute('stroke', '#777');
+                        wall.setAttribute('stroke-width', '0.05');
+                        
+                        // Wall decoration
+                        let decor = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+                        decor.setAttribute('cx', j + 0.5);
+                        decor.setAttribute('cy', i + 0.5);
+                        decor.setAttribute('r', 0.3);
+                        decor.setAttribute('fill', '#777');
+                        
+                        svg.appendChild(wall);
+                        svg.appendChild(decor);
+                    }
+                }
+            }
+            
+            // Draw destructible blocks
+            for (let i = 0; i < BOARD_SIZE; i++) {
+                for (let j = 0; j < BOARD_SIZE; j++) {
+                    if (board[i][j] === WALL_DESTRUCTIBLE) {
+                        let block = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
+                        block.setAttribute('x', j);
+                        block.setAttribute('y', i);
+                        block.setAttribute('width', CELL_SIZE);
+                        block.setAttribute('height', CELL_SIZE);
+                        block.setAttribute('fill', '#8a5');
+                        block.setAttribute('stroke', '#684');
+                        block.setAttribute('stroke-width', '0.05');
+                        
+                        // Block texture
+                        let texture = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+                        texture.setAttribute('d', `M${j},${i} L${j+1},${i+1} M${j+1},${i} L${j},${i+1}`);
+                        texture.setAttribute('stroke', '#684');
+                        texture.setAttribute('stroke-width', '0.05');
+                        
+                        svg.appendChild(block);
+                        svg.appendChild(texture);
+                    }
+                }
+            }
+            
+            // Draw explosions
+            if (explosions && Array.isArray(explosions)) {
+                explosions.forEach(explosion => {
+                    let explosionEl = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+                    explosionEl.setAttribute('cx', explosion.x + 0.5);
+                    explosionEl.setAttribute('cy', explosion.y + 0.5);
+                    explosionEl.setAttribute('r', 0.4);
+                    explosionEl.setAttribute('fill', 'rgba(255, 100, 0, 0.8)');
+                    explosionEl.setAttribute('stroke', '#ff3300');
+                    explosionEl.setAttribute('stroke-width', '0.05');
+                    svg.appendChild(explosionEl);
+                });
+            }
+            
+            // Draw bombs
+            if (bombs && Array.isArray(bombs)) {
+                bombs.forEach(bomb => {
+                    let bombEl = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+                    bombEl.setAttribute('cx', bomb.x + 0.5);
+                    bombEl.setAttribute('cy', bomb.y + 0.5);
+                    bombEl.setAttribute('r', 0.35);
+                    bombEl.setAttribute('fill', '#222');
+                    bombEl.setAttribute('stroke', '#000');
+                    bombEl.setAttribute('stroke-width', '0.05');
+                    
+                    let fuse = document.createElementNS('http://www.w3.org/2000/svg', 'line');
+                    fuse.setAttribute('x1', bomb.x + 0.5);
+                    fuse.setAttribute('y1', bomb.y + 0.15);
+                    fuse.setAttribute('x2', bomb.x + 0.5);
+                    fuse.setAttribute('y2', bomb.y - 0.1);
+                    fuse.setAttribute('stroke', '#ff3300');
+                    fuse.setAttribute('stroke-width', '0.05');
+                    
+                    let spark = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+                    spark.setAttribute('cx', bomb.x + 0.5);
+                    spark.setAttribute('cy', bomb.y - 0.12);
+                    spark.setAttribute('r', '0.05');
+                    spark.setAttribute('fill', '#ffcc00');
+                    
+                    svg.appendChild(bombEl);
+                    svg.appendChild(fuse);
+                    svg.appendChild(spark);
+                });
+            }
+            
+            // Draw players
+            players.forEach(player => {
+                // Only draw if player is active (has valid position)
+                if (player.x < 0 || player.y < 0) return;
+                
+                // Player body
+                let playerEl = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+                playerEl.setAttribute('cx', player.x + 0.5);
+                playerEl.setAttribute('cy', player.y + 0.5);
+                playerEl.setAttribute('r', 0.4);
+                playerEl.setAttribute('fill', player.color);
+                playerEl.setAttribute('stroke', '#fff');
+                playerEl.setAttribute('stroke-width', '0.05');
+                
+                // Only add eyes and mouth if player is alive
+                if (player.lives > 0) {
+                    // Eyes
+                    let eye1 = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+                    eye1.setAttribute('cx', player.x + 0.35);
+                    eye1.setAttribute('cy', player.y + 0.4);
+                    eye1.setAttribute('r', 0.08);
+                    eye1.setAttribute('fill', '#000');
+                    
+                    let eye2 = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+                    eye2.setAttribute('cx', player.x + 0.65);
+                    eye2.setAttribute('cy', player.y + 0.4);
+                    eye2.setAttribute('r', 0.08);
+                    eye2.setAttribute('fill', '#000');
+                    
+                    // Mouth
+                    let mouth = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+                    mouth.setAttribute('d', `M${player.x + 0.35},${player.y + 0.65} Q${player.x + 0.5},${player.y + 0.7} ${player.x + 0.65},${player.y + 0.65}`);
+                    mouth.setAttribute('fill', 'none');
+                    mouth.setAttribute('stroke', '#000');
+                    mouth.setAttribute('stroke-width', '0.03');
+                    
+                    svg.appendChild(eye1);
+                    svg.appendChild(eye2);
+                    svg.appendChild(mouth);
+                }
+                
+                svg.appendChild(playerEl);
+            });
+        }
+        
+        // Update player stats display
+        function updateStats() {
+            for (let i = 0; i < players.length; i++) {
+                const player = players[i];
+                const element = document.getElementById(`player-${i+1}`);
+                
+                if (element) {
+                    if (player.active) {
+                        element.innerHTML = `Jugador ${i+1}: ${'❤️'.repeat(player.lives)}`;
+                        element.style.display = 'block';
+                    } else {
+                        element.style.display = 'none';
+                    }
+                }
+            }
+        }
+        
+        // Show game over screen
+        function showGameOver() {
+            const gameOverEl = document.getElementById('game-over');
+            const winnerTextEl = document.getElementById('winner-text');
+            
+            if (winner === null) {
+                winnerTextEl.textContent = '¡EMPATE!';
+            } else {
+                winnerTextEl.innerHTML = `¡JUGADOR ${winner + 1} GANA!`;
+            }
+            
+            gameOverEl.style.display = 'block';
+        }
+        
+        // Restart game
+        function restartGame() {
+            // In multiplayer mode, restart is handled by the server
+            // For now, just hide the game over screen
+            document.getElementById('game-over').style.display = 'none';
+            gameOver = false;
+            winner = null;
+        }
+        
+        // Handle keyboard input - each client uses the same controls (AWSD + space)
+        document.addEventListener('keydown', (e) => {
+            if (gameOver) return;
+            
+            // All clients use AWSD and space controls
+            if (e.key.toLowerCase() === 'w') {
+                sendInput('move', 'up');
+            } else if (e.key.toLowerCase() === 's') {
+                sendInput('move', 'down');
+            } else if (e.key.toLowerCase() === 'a') {
+                sendInput('move', 'left');
+            } else if (e.key.toLowerCase() === 'd') {
+                sendInput('move', 'right');
+            } else if (e.key === ' ' || e.key === 'Spacebar') {
+                sendInput('placeBomb');
+            }
+        });
+        
+        // Initialize the game
+        function initGame() {
+            connectToServer();
+            updateStats();
+        }
+        
+        // Start the game when the page loads
+        window.onload = initGame;
+    </script>
+</body>
+</html>
