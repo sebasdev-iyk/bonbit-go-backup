@@ -476,6 +476,15 @@
             document.getElementById('game-over').style.display = 'none';
             gameOver = false;
             winner = null;
+            
+            // Request server to reset the game state
+            if (socket && socket.readyState === WebSocket.OPEN) {
+                const resetMsg = {
+                    action: 'resetGame'
+                };
+                console.log('Requesting game reset from server');
+                socket.send(JSON.stringify(resetMsg));
+            }
         }
         
         // Handle keyboard input - each client controls their assigned player

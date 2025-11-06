@@ -389,6 +389,50 @@ func (g *Game) playerHit(playerIndex int) {
 	}
 }
 
+// Reset the entire game state to initial values
+func (g *Game) resetGameState() {
+	// Reset the board
+	g.initializeBoard()
+	
+	// Reset players (only active players get reset to active state, inactive ones remain inactive)
+	for i := 0; i < 4; i++ {
+		if g.GameState.Players[i].Active {
+			g.GameState.Players[i].X = getSpawnX(i)
+			g.GameState.Players[i].Y = getSpawnY(i)
+			g.GameState.Players[i].Lives = 3
+		} else {
+			// Inactive players remain inactive
+			g.GameState.Players[i].X = -1
+			g.GameState.Players[i].Y = -1
+			g.GameState.Players[i].Lives = 3 // But reset lives to 3 in case they join later
+		}
+	}
+	
+	// Clear bombs and explosions
+	g.GameState.Bombs = []Bomb{}
+	g.GameState.Explosions = []Explosion{}
+	
+	// Reset game over state
+	g.GameState.GameOver = false
+	g.GameState.Winner = nil
+	
+	// Broadcast the reset state to all clients
+	g.ClientMutex.RLock()
+	if len(g.Clients) > 0 {
+		// Create a new game state for reset
+		resetState, _ := json.Marshal(g.GameState)
+		for c := range g.Clients {
+			select {
+			case c.Send <- resetState:
+			default:
+				close(c.Send)
+				delete(g.Clients, c)
+			}
+		}
+	}
+	g.ClientMutex.RUnlock()
+}
+
 func (g *Game) HandleInput(client *Client, input InputMessage) {
 	g.GameMutex.Lock()
 	defer g.GameMutex.Unlock()
@@ -463,6 +507,15 @@ func (g *Game) HandleInput(client *Client, input InputMessage) {
 				PlayerIndex: playerID,
 				ExplosionRadius: 2,
 			})
+		}
+	}
+	
+	// Handle game reset request
+	if input.Action == "resetGame" {
+		// Only allow reset if the game is over
+		if g.GameState.GameOver {
+			// Reset the game state
+			g.resetGameState()
 		}
 	}
 }
